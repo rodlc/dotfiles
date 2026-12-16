@@ -1,5 +1,6 @@
 [settings]
 trusted_config_paths = ["~/Code/rodlc"]
+idiomatic_version_file_enable_tools = ["node"]
 
 [tools]
 bun = "latest"
