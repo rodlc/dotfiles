@@ -46,7 +46,7 @@
     "dock": "left",
     "default_model": {
       "provider": "copilot_chat",
-      "model": "gemini-3.1-pro-preview",
+      "model": "gemini-4-neon",
       "enable_thinking": true,
       "effort": "high"
     },
