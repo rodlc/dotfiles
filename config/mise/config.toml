@@ -4,7 +4,7 @@ idiomatic_version_file_enable_tools = ["node"]
 
 [tools]
 bun = "latest"
-claude-code = "2.1.322"
+claude-code = "2.1.357"
 go = "1.26"
 node = "24"
 "npm:pnpm" = "latest"
