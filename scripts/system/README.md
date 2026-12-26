@@ -45,18 +45,6 @@ Remove unwanted login items (FigmaAgent, background tasks).
 
 ---
 
-### cleanup-home.sh
-Clean unwanted files from home directory.
-
-**Usage:**
-```bash
-./cleanup-home.sh
-```
-
-**When:** Periodically to remove clutter.
-
----
-
 ## Frequency
 
 | Script | Frequency |
@@ -64,4 +52,3 @@ Clean unwanted files from home directory.
 | brew-fix-permissions | As needed (permission errors) |
 | cleanup-caches.sh | Monthly |
 | cleanup-login-items.sh | As needed (after installs) |
-| cleanup-home.sh | Periodically |

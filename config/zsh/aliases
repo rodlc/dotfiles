@@ -165,8 +165,6 @@ alias hotfix-lock='gh api -X POST repos/rodlc/konsigo/branches/main/protection/e
 # ============================================================================
 # System Maintenance
 # ============================================================================
-alias cleanup-home='~/Code/rodlc/dotfiles/scripts/system/cleanup-home.sh'
-
 # Homebrew multi-user permissions fix
 alias brew-fix='~/Code/rodlc/dotfiles/scripts/system/brew-fix-permissions'
 
