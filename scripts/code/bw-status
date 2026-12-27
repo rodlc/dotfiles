@@ -9,6 +9,9 @@ source "$SCRIPT_DIR/.bw-lib.sh"
 
 ensure_rbw
 
+read_status=0
+read_note || read_status=$?
+
 echo "📊 Bitwarden Sync Status"
 echo ""
 echo "┌──────────────┬────────────────┬────────────────┬──────────┐"
@@ -20,18 +23,19 @@ bw_env="no"
 local_env="no"
 sync_env="n/a"
 
-if rbw get "$BW_ITEM_SECRETS" &>/dev/null; then
-    bw_env="yes"
-fi
+case "$read_status" in
+    0) bw_env="yes" ;;
+    2) ;;
+    *) bw_env="ERROR" ;;
+esac
 
 if [[ -f "$ENV_FILE" ]]; then
     local_env="yes"
 fi
 
 if [[ "$bw_env" == "yes" && "$local_env" == "yes" ]]; then
-    bw_content=$(rbw get "$BW_ITEM_SECRETS" 2>/dev/null)
     local_content=$(cat "$ENV_FILE")
-    if same_env "$bw_content" "$local_content"; then
+    if same_env "$note_content" "$local_content"; then
         sync_env="ok"
     else
         sync_env="DIFF"
@@ -45,3 +49,5 @@ echo ""
 echo "Legend: ok = in sync  DIFF = out of sync  n/a = cannot compare"
 echo ""
 echo "Run 'bw-push' to update Bitwarden or 'bw-pull' to update local"
+
+[[ "$bw_env" != "ERROR" ]]

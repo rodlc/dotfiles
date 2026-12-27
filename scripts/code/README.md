@@ -43,7 +43,7 @@ Sync Bitwarden → local (env + SSH keys).
 ---
 
 #### bw-push
-Write `~/.env` into the Bitwarden secure note « Dotfiles Env ».
+Write `~/.env` into the notes of the Bitwarden login « Dotfiles Env », created when absent.
 
 **Usage:**
 ```bash
@@ -53,10 +53,13 @@ Write `~/.env` into the Bitwarden secure note « Dotfiles Env ».
 **Steps:**
 - Names the variables added, removed and changed, never a value
 - Asks for confirmation, default no
-- Writes the note with `rbw edit`, then reads it back to check it
+- Creates the login with `rbw add` or updates it with `rbw edit`, then reads it back to check it
 
-Comment lines (`#`) stay local: `rbw edit` drops them, and the comparison ignores them and blank lines.
-A missing note is created by hand in the Bitwarden app, an `.env` without any variable is refused.
+Comment lines (`#`) stay local: rbw drops them, and the comparison ignores them and blank lines.
+The password of the login is a fixed placeholder. An `.env` without any variable is refused.
+
+**Never edit « Dotfiles Env » in a Bitwarden app:** it gives the entry its own encryption key, and [`rbw edit` then corrupts it](https://github.com/doy/rbw/issues/364), which blocks the whole vault in rbw.
+`bw-push` refuses to edit an entry that has its own key, is not a login, or is unclear in the rbw cache: delete it in the app, then re-run `bw-push` to create it again.
 
 ---
 
@@ -82,6 +85,7 @@ Shared functions for bw-pull/push/status.
 
 **Functions:**
 - `ensure_rbw` - Unlock rbw if needed and sync it
+- `read_note` - Read the notes of the entry, an absent entry told apart from a failed read
 - `env_without_comments` - Drop comment and blank lines from stdin
 - `same_env` - Compare two `.env` contents without comment and blank lines
 

@@ -13,20 +13,22 @@ echo "📥 Checking Bitwarden → local sync status..."
 echo ""
 
 # === ~/.env sync ===
-if ! rbw get "$BW_ITEM_SECRETS" &>/dev/null; then
+read_status=0
+read_note || read_status=$?
+if [[ "$read_status" -eq 1 ]]; then
+    exit 1
+elif [[ "$read_status" -eq 2 ]]; then
     echo "❌ '$BW_ITEM_SECRETS' not found in Bitwarden"
 else
-    bw_content=$(rbw get "$BW_ITEM_SECRETS")
-
     if [[ ! -f "$ENV_FILE" ]]; then
         # Fresh machine: nothing local to lose, restore without an editor round-trip
-        (umask 077 && printf '%s\n' "$bw_content" > "$ENV_FILE")
+        (umask 077 && printf '%s\n' "$note_content" > "$ENV_FILE")
         touch "$HOME/.env.bw-synced"
         echo "✅ .env restored from Bitwarden"
     else
         # Compare Bitwarden vs local
         local_content=$(cat "$ENV_FILE")
-        if same_env "$bw_content" "$local_content"; then
+        if same_env "$note_content" "$local_content"; then
             echo "✅ .env in sync"
             touch "$HOME/.env.bw-synced"
         else
@@ -35,7 +37,7 @@ else
             echo "└─────────────────────────────────────────────────────────────┘"
             echo ""
             echo "Diff (local vs Bitwarden):"
-            diff -u <(echo "$local_content" | sed 's/=.*/=****/') <(echo "$bw_content" | sed 's/=.*/=****/') || true
+            diff -u <(echo "$local_content" | sed 's/=.*/=****/') <(echo "$note_content" | sed 's/=.*/=****/') || true
             echo ""
             echo "► Action required:"
             echo "  1. Review the changes in your editor"

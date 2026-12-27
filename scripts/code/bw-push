@@ -1,12 +1,15 @@
 #!/bin/bash
 #
-# bw-push - Write ~/.env into its Bitwarden secure note, after confirmation
+# bw-push - Write ~/.env into the notes of its Bitwarden login, after confirmation
 #
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/.bw-lib.sh"
 
+RBW_CACHE_DIR="$HOME/Library/Caches/rbw"
+# rbw takes the first line it reads as the password of the login
+PASSWORD_PLACEHOLDER="unused-see-notes"
 ASSIGNMENT='^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*='
 
 has_variable() {
@@ -64,6 +67,21 @@ print_changed_names() {
       <(printf '%s\n' "$local_content" | env_without_comments)
 }
 
+# Prints why rbw edit could corrupt the entry (github.com/doy/rbw/issues/364), nothing when it is safe
+edit_risk() {
+    local id
+    id=$(rbw get --raw "$BW_ITEM_SECRETS" 2>/dev/null | jq -er .id 2>/dev/null) &&
+        jq -rs --arg id "$id" '
+            [.[].entries[] | select(.id == $id)]
+            | if length == 0 then "it is missing from the rbw cache"
+              elif any(has("key") | not) then "the rbw cache does not tell whether it has its own encryption key"
+              elif any(.key != null) then "it has its own encryption key"
+              elif all(.data | . == "Login" or (type == "object" and has("Login"))) then empty
+              else "it is not a login" end
+        ' "$RBW_CACHE_DIR"/*.json 2>/dev/null ||
+        echo "the rbw cache cannot be read"
+}
+
 mark_in_sync() {
     echo "✅ .env in sync"
     touch "$HOME/.env.bw-synced"
@@ -85,23 +103,34 @@ ensure_rbw
 echo "📤 Checking local → Bitwarden sync status..."
 echo ""
 
-if ! note_content=$(rbw get "$BW_ITEM_SECRETS" 2>/dev/null); then
-    echo "📝 Bitwarden item not found"
-    echo "► In the Bitwarden app, create a secure note named '$BW_ITEM_SECRETS' with any text, then re-run bw-push"
-    exit 0
-fi
+write_command=edit
+question="Overwrite the notes of '$BW_ITEM_SECRETS' with $ENV_FILE?"
+read_status=0
+read_note || read_status=$?
+case "$read_status" in
+    0) ;;
+    2)
+        write_command=add
+        question="Create the login '$BW_ITEM_SECRETS' with $ENV_FILE?"
+        ;;
+    *) exit 1 ;;
+esac
 
 if same_env "$note_content" "$local_content"; then
     mark_in_sync
     exit 0
 fi
 
-echo "⚠️  .env : local ≠ Bitwarden"
+if [[ "$write_command" == "add" ]]; then
+    echo "📝 '$BW_ITEM_SECRETS' not found in Bitwarden"
+else
+    echo "⚠️  .env : local ≠ Bitwarden"
+fi
 echo ""
 print_changed_names "$note_content" "$local_content"
 echo ""
 
-printf "Overwrite the note '%s' with %s? [y/N] " "$BW_ITEM_SECRETS" "$ENV_FILE"
+printf "%s [y/N] " "$question"
 read -r answer || true
 echo ""
 case "$answer" in
@@ -112,12 +141,23 @@ case "$answer" in
         ;;
 esac
 
-if ! printf '%s\n' "$local_content" | rbw edit "$BW_ITEM_SECRETS"; then
-    echo "❌ rbw edit failed, .env not marked as synced" >&2
+if [[ "$write_command" == "edit" ]]; then
+    # The entry may have been edited in an app while the prompt was waiting
+    ensure_rbw
+    risk=$(edit_risk)
+    if [[ -n "$risk" ]]; then
+        echo "❌ '$BW_ITEM_SECRETS' cannot be edited safely: $risk, nothing written to Bitwarden" >&2
+        echo "► $RECREATE_ADVICE" >&2
+        exit 1
+    fi
+fi
+
+if ! printf '%s\n' "$PASSWORD_PLACEHOLDER" "$local_content" | rbw "$write_command" "$BW_ITEM_SECRETS"; then
+    echo "❌ rbw $write_command failed, .env not marked as synced" >&2
     exit 1
 fi
 
-if ! note_content=$(rbw get "$BW_ITEM_SECRETS") || ! same_env "$note_content" "$local_content"; then
+if ! read_note || ! same_env "$note_content" "$local_content"; then
     echo "❌ The note read back differs from $ENV_FILE, not marked as synced" >&2
     exit 1
 fi
