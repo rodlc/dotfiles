@@ -1,166 +1,234 @@
 #!/usr/bin/env bats
-# Tests for bw-push script
+# Tests for bw-push, and for the comparison it shares with bw-pull and bw-status
 
 setup() {
-    # Create isolated test environment
     export TEST_TMPDIR=$(mktemp -d)
     export HOME="$TEST_TMPDIR/home"
-    mkdir -p "$HOME/.ssh"
-
-    # Create stub directory
     export STUB_DIR="$TEST_TMPDIR/stubs"
-    mkdir -p "$STUB_DIR"
+    export NOTE="$TEST_TMPDIR/note"
+    export RBW_LOG="$TEST_TMPDIR/rbw.log"
+    export MARKER="$HOME/.env.bw-synced"
     export PATH="$STUB_DIR:$PATH"
+    unset MOCK_RBW_EDIT
+    mkdir -p "$HOME" "$STUB_DIR"
+    touch "$RBW_LOG"
 
-    # Create rbw stub
     cat > "$STUB_DIR/rbw" << 'EOSTUB'
 #!/bin/bash
+echo "$*" >> "$RBW_LOG"
 case "$1" in
-    unlocked)
+    unlocked|sync)
         exit 0
         ;;
     get)
-        if [[ "$2" == "--field=private_key" && "$3" == "SSH rodlc" ]]; then
-            # rbw get --field=private_key "SSH rodlc"
-            if [[ -n "${MOCK_RBW_SSH_MULTIPLE:-}" ]]; then
-                echo "multiple entries found" >&2
-                exit 1
-            elif [[ -n "${MOCK_RBW_SSH_KEY:-}" ]]; then
-                echo "$MOCK_RBW_SSH_KEY"
-                exit 0
-            else
-                exit 1
-            fi
-        elif [[ "$2" == "SSH rodlc" ]]; then
-            # rbw get "SSH rodlc" (fallback to secure note)
-            if [[ -n "${MOCK_RBW_SSH_MULTIPLE:-}" ]]; then
-                echo "multiple entries found" >&2
-                exit 1
-            elif [[ -n "${MOCK_RBW_SSH_KEY:-}" ]]; then
-                echo "$MOCK_RBW_SSH_KEY"
-                exit 0
-            else
-                exit 1
-            fi
-        elif [[ "$2" == "Dotfiles Env" ]]; then
-            if [[ -n "${MOCK_RBW_ENV:-}" ]]; then
-                echo "$MOCK_RBW_ENV"
-                exit 0
-            else
-                exit 1
-            fi
-        fi
+        [[ "$2" == "Dotfiles Env" && -f "$NOTE" ]] || exit 1
+        cat "$NOTE"
+        ;;
+    edit)
+        [[ "$2" == "Dotfiles Env" && -f "$NOTE" ]] || exit 1
+        [[ "${MOCK_RBW_EDIT:-}" == "fail" ]] && { echo "rbw edit: stub failure" >&2; exit 1; }
+        content=$(grep -v '^#' | sed '/./,$!d')
+        [[ "${MOCK_RBW_EDIT:-}" == "truncate" ]] && content=$(head -n 1 <<< "$content")
+        printf '%s\n' "$content" > "$NOTE"
+        ;;
+    *)
         exit 1
         ;;
 esac
 EOSTUB
-    chmod +x "$STUB_DIR/rbw"
 
-    # Create ssh-keygen stub (returns fixed fingerprint)
-    cat > "$STUB_DIR/ssh-keygen" << 'EOSTUB'
+    cat > "$STUB_DIR/editor" << 'EOSTUB'
 #!/bin/bash
-if [[ "$1" == "-lf" ]]; then
-    if [[ "$2" == "/dev/stdin" ]]; then
-        # Read from stdin
-        cat > /dev/null
-    fi
-    echo "256 SHA256:abc123fingerprint user@host (ED25519)"
-fi
+touch "$TEST_TMPDIR/editor_opened"
 EOSTUB
-    chmod +x "$STUB_DIR/ssh-keygen"
+    chmod +x "$STUB_DIR/rbw" "$STUB_DIR/editor"
+    export EDITOR="$STUB_DIR/editor" VISUAL="$STUB_DIR/editor"
 
-    # Create pbcopy stub
-    cat > "$STUB_DIR/pbcopy" << 'EOSTUB'
-#!/bin/bash
-cat > "$TEST_TMPDIR/pbcopy_content"
-EOSTUB
-    chmod +x "$STUB_DIR/pbcopy"
-
-    # Create editor stub (no-op)
-    export EDITOR="$STUB_DIR/true"
-    cat > "$STUB_DIR/true" << 'EOSTUB'
-#!/bin/bash
-exit 0
-EOSTUB
-    chmod +x "$STUB_DIR/true"
-
-    # Create test SSH key
-    export TEST_SSH_KEY="$HOME/.ssh/id_ed25519_rodlc"
-    # gitleaks:allow
-    echo "-----BEGIN OPENSSH PRIVATE KEY-----
-test_local_key_content
------END OPENSSH PRIVATE KEY-----" > "$TEST_SSH_KEY"
-
-    # Create .env file (in sync by default)
-    export TEST_ENV_CONTENT="FOO=bar
-BAZ=qux"
-    echo "$TEST_ENV_CONTENT" > "$HOME/.env"
-    export MOCK_RBW_ENV="$TEST_ENV_CONTENT"
+    printf 'FOO=bar\nBAZ=qux\n' > "$HOME/.env"
+    cp "$HOME/.env" "$NOTE"
 }
 
 teardown() {
     rm -rf "$TEST_TMPDIR"
 }
 
-@test "SSH key absent in Bitwarden → pbcopy + instructions" {
-    # SSH key not in Bitwarden
-    unset MOCK_RBW_SSH_KEY
-
-    run bash "${BATS_TEST_DIRNAME}/../scripts/code/bw-push"
-
-    [ "$status" -eq 0 ]
-    [[ "$output" =~ "Bitwarden item not found" ]]
-    [[ "$output" =~ "Action required" ]]
-
-    # Verify pbcopy was called with local key
-    [ -f "$TEST_TMPDIR/pbcopy_content" ]
-    grep -q "test_local_key_content" "$TEST_TMPDIR/pbcopy_content"
+# Runs a script with the given answer on stdin
+run_script() {
+    run /bin/bash -c 'printf "%s\n" "$2" | /bin/bash "$1"' _ "${BATS_TEST_DIRNAME}/../scripts/code/$1" "${2:-}"
 }
 
-@test "SSH key mismatch → warning + pbcopy" {
-    # Different key in Bitwarden
-    # gitleaks:allow
-    export MOCK_RBW_SSH_KEY="-----BEGIN OPENSSH PRIVATE KEY-----
-different_bw_key_content
------END OPENSSH PRIVATE KEY-----"
-
-    run bash "${BATS_TEST_DIRNAME}/../scripts/code/bw-push"
-
-    [ "$status" -eq 0 ]
-    [[ "$output" =~ "local ≠ Bitwarden" ]]
-    [[ "$output" =~ "Action required" ]]
-
-    # Verify pbcopy was called
-    [ -f "$TEST_TMPDIR/pbcopy_content" ]
-    grep -q "test_local_key_content" "$TEST_TMPDIR/pbcopy_content"
+# Functions, because bash 3.2 does not stop a test on a failing [[ ]] or on a negated command
+output_has() {
+    grep -qF -- "$1" <<< "$output" || { echo "missing: $1"; echo "$output"; return 1; }
 }
 
-@test "SSH key in sync → no action" {
-    # Same key in Bitwarden
-    # gitleaks:allow
-    export MOCK_RBW_SSH_KEY="-----BEGIN OPENSSH PRIVATE KEY-----
-test_local_key_content
------END OPENSSH PRIVATE KEY-----"
-
-    run bash "${BATS_TEST_DIRNAME}/../scripts/code/bw-push"
-
-    [ "$status" -eq 0 ]
-    [[ "$output" =~ "SSH rodlc in sync" ]]
-
-    # Verify pbcopy was NOT called
-    [ ! -f "$TEST_TMPDIR/pbcopy_content" ]
+output_lacks() {
+    if grep -qF -- "$1" <<< "$output"; then echo "unexpected: $1"; echo "$output"; return 1; fi
 }
 
-@test "SSH key multiple entries → error message" {
-    # Multiple entries in Bitwarden
-    export MOCK_RBW_SSH_MULTIPLE=1
+# Names listed under a group heading, on one line
+group_is() {
+    local names
+    names=$(awk -v heading="$1:" '$0 == heading { on = 1; next } /^[^ ]/ || /^$/ { on = 0 } on { print $1 }' <<< "$output" | xargs)
+    [ "$names" = "$2" ] || { echo "$1: got '$names', expected '$2'"; echo "$output"; return 1; }
+}
 
-    run bash "${BATS_TEST_DIRNAME}/../scripts/code/bw-push"
+nothing_written() {
+    if grep -q '^edit' "$RBW_LOG"; then echo "rbw edit was called"; return 1; fi
+    [ ! -e "$MARKER" ]
+}
 
+editor_not_opened() {
+    [ ! -e "$TEST_TMPDIR/editor_opened" ]
+}
+
+@test "in sync: says so and touches the marker" {
+    run_script bw-push
     [ "$status" -eq 0 ]
-    [[ "$output" =~ "multiple Bitwarden entries found" ]]
-    [[ "$output" =~ "Delete the duplicate entry" ]]
+    output_has "✅ .env in sync"
+    [ -e "$MARKER" ]
+}
 
-    # Verify pbcopy was NOT called
-    [ ! -f "$TEST_TMPDIR/pbcopy_content" ]
+@test "in sync apart from comments and blank lines: no write" {
+    printf '# header\n\nFOO=bar\n\n# note\nBAZ=qux\n\n' > "$HOME/.env"
+    run_script bw-push yes
+    [ "$status" -eq 0 ]
+    output_has "✅ .env in sync"
+    [ "$(grep -c '^edit' "$RBW_LOG")" -eq 0 ]
+    [ -e "$MARKER" ]
+}
+
+@test "names added, removed and changed variables without any value" {
+    printf 'KEEP=same-value\nGONE=gone-value\nexport TOKEN=old-value\n' > "$NOTE"
+    printf 'KEEP=same-value\nexport TOKEN=new-value\nexport FRESH=fresh-value\n' > "$HOME/.env"
+    run_script bw-push no
+    group_is Added FRESH
+    group_is Removed GONE
+    group_is Changed TOKEN
+    output_lacks "KEEP"
+    output_lacks "-value"
+    editor_not_opened
+}
+
+@test "a change in a continuation line counts for its variable and is not printed" {
+    printf 'PEM="first\nAbCdEf==\nLOOKS_LIKE=name\nlast"\nAFTER=1\n' > "$NOTE"
+    printf 'PEM="first\nGhIjKl==\nSEEMS_LIKE=name\nlast"\nAFTER=1\n' > "$HOME/.env"
+    run_script bw-push no
+    group_is Changed PEM
+    group_is Added ""
+    group_is Removed ""
+    for fragment in AbCdEf GhIjKl LOOKS_LIKE SEEMS_LIKE first last AFTER; do
+        output_lacks "$fragment"
+    done
+}
+
+@test "an apostrophe in a trailing comment does not hide the next variables" {
+    printf "FOO=bar # don't touch\nBAZ=qux\n" > "$NOTE"
+    printf "FOO=bar # don't touch\nBAZ=other\n" > "$HOME/.env"
+    run_script bw-push no
+    group_is Changed BAZ
+}
+
+@test "a different order alone is reported without any variable" {
+    printf 'BAZ=qux\nFOO=bar\n' > "$HOME/.env"
+    run_script bw-push no
+    group_is Changed ""
+    output_has "order"
+    nothing_written
+}
+
+@test "anything but yes writes nothing" {
+    echo 'NEW=1' >> "$HOME/.env"
+    cp "$NOTE" "$TEST_TMPDIR/note_before"
+    for answer in "" n no yesterday; do
+        run_script bw-push "$answer"
+        [ "$status" -eq 0 ]
+        output_has "Nothing written"
+        nothing_written
+        cmp "$NOTE" "$TEST_TMPDIR/note_before"
+    done
+}
+
+@test "end of input counts as a refusal" {
+    echo 'NEW=1' >> "$HOME/.env"
+    run /bin/bash -c '/bin/bash "$1" < /dev/null' _ "${BATS_TEST_DIRNAME}/../scripts/code/bw-push"
+    [ "$status" -eq 0 ]
+    output_has "Nothing written"
+    nothing_written
+}
+
+@test "yes: writes the note, reads it back and touches the marker" {
+    printf '# comment\nFOO=changed\n\nNEW="a\nb"\n' > "$HOME/.env"
+    run_script bw-push yes
+    [ "$status" -eq 0 ]
+    output_has "✅ .env in sync"
+    [ "$(cat "$NOTE")" = "$(printf 'FOO=changed\n\nNEW="a\nb"')" ]
+    [ "$(grep -v -e '^unlocked' -e '^sync' "$RBW_LOG" | tail -n 1)" = "get Dotfiles Env" ]
+    [ -e "$MARKER" ]
+    editor_not_opened
+}
+
+@test "failing rbw edit: error, marker untouched" {
+    echo 'NEW=1' >> "$HOME/.env"
+    export MOCK_RBW_EDIT=fail
+    run_script bw-push yes
+    [ "$status" -ne 0 ]
+    output_has "❌ rbw edit failed"
+    output_lacks "in sync"
+    [ ! -e "$MARKER" ]
+}
+
+@test "read-back that differs: error, marker untouched" {
+    echo 'NEW=1' >> "$HOME/.env"
+    export MOCK_RBW_EDIT=truncate
+    run_script bw-push yes
+    [ "$status" -ne 0 ]
+    output_has "❌ The note read back differs"
+    output_lacks "in sync"
+    [ ! -e "$MARKER" ]
+}
+
+@test "empty or variable-less ~/.env never overwrites the note" {
+    cp "$NOTE" "$TEST_TMPDIR/note_before"
+    for content in '' '\n\n' '# FOO=bar\n' ': text\n'; do
+        printf "$content" > "$HOME/.env"
+        run_script bw-push yes
+        [ "$status" -ne 0 ]
+        output_has "no variable"
+        nothing_written
+        cmp "$NOTE" "$TEST_TMPDIR/note_before"
+    done
+}
+
+@test "missing note: instruction only" {
+    rm "$NOTE"
+    run_script bw-push yes
+    [ "$status" -eq 0 ]
+    output_has "secure note named 'Dotfiles Env'"
+    nothing_written
+    editor_not_opened
+}
+
+@test "bw-pull ignores a difference made only of comments" {
+    printf '# header\n\nFOO=bar\nBAZ=qux\n' > "$HOME/.env"
+    run_script bw-pull
+    [ "$status" -eq 0 ]
+    output_has "✅ .env in sync"
+    editor_not_opened
+}
+
+@test "bw-pull still reports a changed variable" {
+    printf 'FOO=other\nBAZ=qux\n' > "$HOME/.env"
+    run_script bw-pull
+    output_has "Bitwarden ≠ local"
+    [ ! -e "$MARKER" ]
+}
+
+@test "bw-status ignores comments, not a changed variable" {
+    printf '# header\n\nFOO=bar\nBAZ=qux\n' > "$HOME/.env"
+    run_script bw-status
+    output_has "│ ok "
+    printf 'FOO=other\nBAZ=qux\n' > "$HOME/.env"
+    run_script bw-status
+    output_has "│ DIFF "
 }

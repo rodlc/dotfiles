@@ -1,71 +1,125 @@
 #!/bin/bash
 #
-# bw-push - Detect local changes and guide user to update Bitwarden
+# bw-push - Write ~/.env into its Bitwarden secure note, after confirmation
 #
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/.bw-lib.sh"
 
+ASSIGNMENT='^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*='
+
+has_variable() {
+    printf '%s\n' "$1" | env_without_comments | grep -E "$ASSIGNMENT" >/dev/null
+}
+
+# Prints variable names only. Quotes are tracked because a line inside a
+# multi-line value can look like an assignment (base64 padding, for one).
+print_changed_names() {
+    local note_content="$1" local_content="$2"
+    LC_ALL=C awk -v assignment="$ASSIGNMENT" '
+        function track_quotes(line,    i, char) {
+            continued = 0
+            for (i = 1; i <= length(line); i++) {
+                char = substr(line, i, 1)
+                if (char == "\\" && quote != "\047") {
+                    if (i == length(line)) continued = 1
+                    i++
+                } else if (quote != "") {
+                    if (char == quote) quote = ""
+                } else if (char == "\"" || char == "\047") {
+                    quote = char
+                } else if (char == "#" && substr(line, i - 1, 1) ~ /[ \t]/) {
+                    return
+                }
+            }
+        }
+        function print_group(heading, names) {
+            if (names != "") printf "%s:\n%s", heading, names
+        }
+        FNR == 1 { side = (FILENAME == ARGV[1]) ? "note" : "local"; name = quote = ""; continued = 0 }
+        {
+            if (quote == "" && !continued && match($0, assignment)) {
+                name = substr($0, 1, RLENGTH - 1)
+                sub(/^[ \t]*(export[ \t]+)?/, "", name)
+            }
+            if (!(name in known)) { known[name] = 1; order[++count] = name }
+            content[side, name] = content[side, name] $0 "\n"
+            track_quotes($0)
+        }
+        END {
+            for (i = 1; i <= count; i++) {
+                name = order[i]
+                if (name == "" || content["note", name] == content["local", name]) continue
+                if (content["note", name] == "") added = added "  " name "\n"
+                else if (content["local", name] == "") removed = removed "  " name "\n"
+                else changed = changed "  " name "\n"
+            }
+            print_group("Added", added)
+            print_group("Removed", removed)
+            print_group("Changed", changed)
+            if (added removed changed == "") print "No variable differs, only the order or lines outside any variable"
+        }
+    ' <(printf '%s\n' "$note_content" | env_without_comments) \
+      <(printf '%s\n' "$local_content" | env_without_comments)
+}
+
+mark_in_sync() {
+    echo "✅ .env in sync"
+    touch "$HOME/.env.bw-synced"
+}
+
+if [[ ! -f "$ENV_FILE" ]]; then
+    echo "⏭️  $ENV_FILE not found. Skipping env sync."
+    exit 0
+fi
+
+local_content=$(cat "$ENV_FILE")
+if ! has_variable "$local_content"; then
+    echo "❌ $ENV_FILE has no variable, nothing written to Bitwarden" >&2
+    exit 1
+fi
+
 ensure_rbw
 
 echo "📤 Checking local → Bitwarden sync status..."
 echo ""
 
-# === ~/.env sync ===
-if [[ ! -f "$ENV_FILE" ]]; then
-    echo "⏭️  $ENV_FILE not found. Skipping env sync."
-else
-    if ! rbw get "$BW_ITEM_SECRETS" &>/dev/null; then
-        # Item doesn't exist in Bitwarden
-        echo "┌─────────────────────────────────────────────────────────────┐"
-        echo "│ 📝 .env : Bitwarden item not found                         │"
-        echo "└─────────────────────────────────────────────────────────────┘"
-        echo ""
-        echo "► Action required:"
-        echo "  1. Open Bitwarden app"
-        echo "  2. Create a new secure note named '$BW_ITEM_SECRETS'"
-        echo "  3. Copy and paste the content from the file below"
-        echo ""
-        ${EDITOR:-nano} "$ENV_FILE"
-    else
-        # Compare local vs Bitwarden (rbw sync already called by ensure_rbw above)
-        bw_content=$(rbw get "$BW_ITEM_SECRETS" 2>/dev/null)
-        local_content=$(cat "$ENV_FILE")
-
-        if [[ "$bw_content" == "$local_content" ]]; then
-            echo "✅ .env in sync"
-            touch "$HOME/.env.bw-synced"
-        else
-            echo "┌─────────────────────────────────────────────────────────────┐"
-            echo "│ ⚠️  .env : local ≠ Bitwarden                                │"
-            echo "└─────────────────────────────────────────────────────────────┘"
-            echo ""
-            echo "Diff (local vs Bitwarden):"
-            diff -u <(echo "$bw_content" | sed 's/=.*/=****/') <(echo "$local_content" | sed 's/=.*/=****/') || true
-            echo ""
-            echo "► Action required:"
-            echo "  1. Review the changes in your editor"
-            echo "  2. Copy the content you want to push"
-            echo "  3. Open Bitwarden app → '$BW_ITEM_SECRETS' → paste"
-            echo ""
-            ${EDITOR:-nano} "$ENV_FILE"
-
-            rbw sync 2>/dev/null
-            bw_content_after=$(rbw get "$BW_ITEM_SECRETS" 2>/dev/null)
-            local_content_after=$(cat "$ENV_FILE")
-            if [[ "$bw_content_after" == "$local_content_after" ]]; then
-                echo "✅ .env now in sync"
-                touch "$HOME/.env.bw-synced"
-            else
-                echo "⚠️  .env still differs — re-run bw-push after updating Bitwarden"
-            fi
-        fi
-    fi
+if ! note_content=$(rbw get "$BW_ITEM_SECRETS" 2>/dev/null); then
+    echo "📝 Bitwarden item not found"
+    echo "► In the Bitwarden app, create a secure note named '$BW_ITEM_SECRETS' with any text, then re-run bw-push"
+    exit 0
 fi
 
+if same_env "$note_content" "$local_content"; then
+    mark_in_sync
+    exit 0
+fi
+
+echo "⚠️  .env : local ≠ Bitwarden"
+echo ""
+print_changed_names "$note_content" "$local_content"
 echo ""
 
+printf "Overwrite the note '%s' with %s? [y/N] " "$BW_ITEM_SECRETS" "$ENV_FILE"
+read -r answer || true
 echo ""
-echo "✅ Status check complete"
+case "$answer" in
+    [yY]|[yY][eE][sS]) ;;
+    *)
+        echo "⏭️  Nothing written to Bitwarden"
+        exit 0
+        ;;
+esac
 
+if ! printf '%s\n' "$local_content" | rbw edit "$BW_ITEM_SECRETS"; then
+    echo "❌ rbw edit failed, .env not marked as synced" >&2
+    exit 1
+fi
+
+if ! note_content=$(rbw get "$BW_ITEM_SECRETS") || ! same_env "$note_content" "$local_content"; then
+    echo "❌ The note read back differs from $ENV_FILE, not marked as synced" >&2
+    exit 1
+fi
+
+mark_in_sync

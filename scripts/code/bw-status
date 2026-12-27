@@ -31,7 +31,7 @@ fi
 if [[ "$bw_env" == "yes" && "$local_env" == "yes" ]]; then
     bw_content=$(rbw get "$BW_ITEM_SECRETS" 2>/dev/null)
     local_content=$(cat "$ENV_FILE")
-    if [[ "$bw_content" == "$local_content" ]]; then
+    if same_env "$bw_content" "$local_content"; then
         sync_env="ok"
     else
         sync_env="DIFF"

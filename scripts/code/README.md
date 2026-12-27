@@ -43,17 +43,20 @@ Sync Bitwarden → local (env + SSH keys).
 ---
 
 #### bw-push
-Sync local → Bitwarden (env + SSH keys).
+Write `~/.env` into the Bitwarden secure note « Dotfiles Env ».
 
 **Usage:**
 ```bash
 ./bw-push
 ```
 
-**Updates Bitwarden with:**
-- Local `.env` changes
-- New SSH keys
-- Updated tokens
+**Steps:**
+- Names the variables added, removed and changed, never a value
+- Asks for confirmation, default no
+- Writes the note with `rbw edit`, then reads it back to check it
+
+Comment lines (`#`) stay local: `rbw edit` drops them, and the comparison ignores them and blank lines.
+A missing note is created by hand in the Bitwarden app, an `.env` without any variable is refused.
 
 ---
 
@@ -78,9 +81,9 @@ Check Bitwarden sync state.
 Shared functions for bw-pull/push/status.
 
 **Functions:**
-- `ensure_rbw` - Check rbw is unlocked
-- `sync_env` - Sync .env files
-- `sync_ssh` - Sync SSH keys
+- `ensure_rbw` - Unlock rbw if needed and sync it
+- `env_without_comments` - Drop comment and blank lines from stdin
+- `same_env` - Compare two `.env` contents without comment and blank lines
 
 **Not meant to be run directly.**
 
