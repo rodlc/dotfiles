@@ -83,7 +83,9 @@ dotfiles/
 
 **Secrets**: `~/.env` (gitignored) stores API tokens. Synced via Bitwarden (`bw-pull` / `bw-push`).
 
-**Pre-commit**: [Gitleaks](https://github.com/gitleaks/gitleaks) scans for secrets on every commit.
+**Pre-commit**: [Gitleaks](https://github.com/gitleaks/gitleaks) scans for secrets on every commit, then the workspace check refuses personal data (skipped without the workspace).
+
+**Where a file goes**: dotfiles (public, everyone) > workspace (private repository, its collaborators) > iCloud (the owner alone). A file goes to the first level all of whose readers may read it; in doubt, one level down.
 
 **Separation**: All Claude Code config (skills, commands, hooks, MCP templates) lives in the private workspace repo — never in this public dotfiles repo.
 
