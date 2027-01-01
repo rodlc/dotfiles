@@ -3,11 +3,6 @@ SHELL_SESSIONS_DISABLE=1
 # mise shims — active pour toutes les sessions zsh (interactives ET non-interactives)
 export PATH="$HOME/.local/share/mise/shims:$PATH"
 
-# Claude Code — privacy hardening (granular, preserves Remote Control)
-export DISABLE_ERROR_REPORTING=1
-export DISABLE_FEEDBACK_COMMAND=1
-export CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1
-
 # Playwright — Chromium is set by ~/.playwright/cli.config.json (home/playwright), not PLAYWRIGHT_MCP_BROWSER, which resolves
 # to the chrome-for-testing channel and steals focus even headless; headless then runs chrome-headless-shell, with no app
 # default idle timeout: headless sessions close after 1h, headed ones stay open for a session used by hand

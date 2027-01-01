@@ -100,8 +100,6 @@ brew "pre-commit"
 
 # Password manager
 cask "bitwarden"
-# Claude desktop app
-cask "claude"
 # Privacy-focused browser
 cask "brave-browser"
 # Open source IDE for exploring and testing APIs
